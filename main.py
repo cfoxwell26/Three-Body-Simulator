@@ -53,6 +53,21 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Disable motion trails (trails are enabled by default).",
     )
+    parser.add_argument(
+        "--collision-factor",
+        type=float,
+        default=physics.DEFAULT_COLLISION_FACTOR,
+        help=(
+            "Sensitivity for detecting collisions/close encounters, as a "
+            "multiplier on the bodies' combined radii (default: "
+            f"{physics.DEFAULT_COLLISION_FACTOR})."
+        ),
+    )
+    parser.add_argument(
+        "--no-collision-effects",
+        action="store_true",
+        help="Disable spark/flash collision animations (collisions are still detected and reported).",
+    )
     return parser.parse_args()
 
 
@@ -79,12 +94,24 @@ def main() -> None:
         :, :, :3
     ]
 
+    radii = physics.body_radii(masses)
+    collisions = physics.detect_collisions(positions, radii, collision_factor=args.collision_factor)
+    print(f"Collision/close-encounter events detected: {len(collisions)}")
+    for event in collisions:
+        i, j = event["bodies"]
+        print(
+            f"  t={times[event['closest_frame']]:.2f}: "
+            f"Body {i + 1} & Body {j + 1} (closest distance {event['distance']:.4f})"
+        )
+
     fig = visualize.build_figure(
         times,
         positions,
         masses,
         theme=args.theme,
         trail=not args.no_trail,
+        collisions=collisions,
+        show_collision_effects=not args.no_collision_effects,
     )
 
     fig.write_html(args.output)

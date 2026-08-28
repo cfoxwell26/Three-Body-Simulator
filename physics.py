@@ -90,6 +90,76 @@ def random_initial_conditions(seed: int = 0) -> tuple[np.ndarray, np.ndarray]:
     return state.reshape(-1), masses
 
 
+COLLISION_DENSITY = 1.0
+DEFAULT_COLLISION_FACTOR = 0.3
+
+
+def body_radii(masses: np.ndarray, density: float = COLLISION_DENSITY) -> np.ndarray:
+    """Approximate each body's physical radius from its mass.
+
+    Bodies are treated as uniform-density spheres, so
+    ``radius = (3 * mass / (4 * pi * density)) ** (1/3)``. This gives a
+    plausible "size" for otherwise dimensionless point masses, which is used
+    to decide when two bodies are close enough to count as a collision.
+    """
+    return (3.0 * masses / (4.0 * np.pi * density)) ** (1.0 / 3.0)
+
+
+def detect_collisions(
+    positions: np.ndarray,
+    radii: np.ndarray,
+    collision_factor: float = DEFAULT_COLLISION_FACTOR,
+) -> list[dict]:
+    """Detect collision / close-encounter events between pairs of bodies.
+
+    ``positions`` has shape ``(frames, n_bodies, 3)``. For each pair of bodies,
+    a frame is flagged as "colliding" when the distance between them drops
+    below ``collision_factor * (radius_i + radius_j)``. Runs of consecutive
+    flagged frames for the same pair are merged into a single event so a
+    single close encounter doesn't produce dozens of overlapping effects.
+
+    Returns a list of event dicts sorted by start frame, each with:
+      - ``frame``: the first frame of the encounter (when the effect starts)
+      - ``closest_frame``: the frame of closest approach within the encounter
+      - ``bodies``: ``(i, j)`` tuple of the colliding body indices
+      - ``position``: midpoint of the two bodies at closest approach
+      - ``distance``: the closest-approach distance
+    """
+    n_frames, n_bodies, _ = positions.shape
+    events: list[dict] = []
+
+    for i in range(n_bodies):
+        for j in range(i + 1, n_bodies):
+            threshold = collision_factor * (radii[i] + radii[j])
+            diffs = positions[:, j] - positions[:, i]
+            dists = np.linalg.norm(diffs, axis=1)
+            close = dists < threshold
+
+            frame_idx = 0
+            while frame_idx < n_frames:
+                if not close[frame_idx]:
+                    frame_idx += 1
+                    continue
+                start = frame_idx
+                while frame_idx < n_frames and close[frame_idx]:
+                    frame_idx += 1
+                end = frame_idx  # exclusive
+                closest_frame = start + int(np.argmin(dists[start:end]))
+                midpoint = (positions[closest_frame, i] + positions[closest_frame, j]) / 2.0
+                events.append(
+                    {
+                        "frame": start,
+                        "closest_frame": closest_frame,
+                        "bodies": (i, j),
+                        "position": midpoint,
+                        "distance": float(dists[closest_frame]),
+                    }
+                )
+
+    events.sort(key=lambda event: event["frame"])
+    return events
+
+
 def total_energy(state: np.ndarray, masses: np.ndarray, G: float = 1.0, eps: float = 1e-3) -> float:
     """Total mechanical energy (kinetic + potential) of the system at a given state."""
     bodies = state.reshape(N_BODIES, STATE_SIZE_PER_BODY)
